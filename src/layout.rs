@@ -27,7 +27,6 @@ pub enum Card {
     Chat,
     /// The plugin's card (only when the binary has a plugin); hidden (not drawn, its place
     /// free) in streamer mode.
-    #[serde(alias = "Vault")]
     Plugin,
     /// BTC price and the trade portfolio; can be switched off in Settings.
     Trades,
@@ -1196,7 +1195,7 @@ mod tests {
         let old = r#"{"id":1,"root":11,"tiles":{"next_tile_id":20,"tiles":{
           "1":{"Pane":"Almanac"},"2":{"Pane":"Timer"},"3":{"Pane":"Weather"},
           "5":{"Pane":"Day"},"6":{"Pane":"FollowUps"},"8":{"Pane":"News"},
-          "9":{"Pane":"Chat"},"19":{"Pane":"Vault"},
+          "9":{"Pane":"Chat"},"19":{"Pane":"Plugin"},
           "12":{"Container":{"Tabs":{"children":[1],"active":1}}},
           "13":{"Container":{"Tabs":{"children":[2],"active":2}}},
           "14":{"Container":{"Tabs":{"children":[3],"active":3}}},
@@ -1215,8 +1214,8 @@ mod tests {
         let fu = l.get(Card::FollowUps).unwrap().at;
         assert!((fu.x0 - 0.25).abs() < 1e-4 && (fu.y0 - 0.2).abs() < 1e-4 && fu.y1 == 1.0);
         let chat = l.get(Card::Chat).unwrap().at;
-        let vault = l.get(Card::Plugin).unwrap().at;
-        assert!(chat.h() > vault.h() && (chat.y1 - vault.y0).abs() < 1e-5);
+        let plugin = l.get(Card::Plugin).unwrap().at;
+        assert!(chat.h() > plugin.h() && (chat.y1 - plugin.y0).abs() < 1e-5);
     }
 
     #[test]
