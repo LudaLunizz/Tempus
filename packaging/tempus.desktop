@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Name=Tempus
+GenericName=Planner
+Comment=Calendar, follow-ups, AI chat and sticky notes
+Exec=tempus
+Icon=tempus
+Terminal=false
+StartupNotify=true
+SingleMainWindow=true
+Categories=Office;Calendar;
+Keywords=calendar;agenda;planner;tempus;follow-up;notes;sticky;
+StartupWMClass=tempus
+Actions=Fullscreen;NewNote;ShowNotes;Quit;
+
+[Desktop Action Fullscreen]
+Name=Open fullscreen
+Exec=tempus --fullscreen
+
+[Desktop Action NewNote]
+Name=New sticky note
+Exec=tempus note --new
+
+[Desktop Action ShowNotes]
+Name=Show all sticky notes
+Exec=tempus notes --all
+
+[Desktop Action Quit]
+Name=Quit Tempus
+Exec=tempus quit

@@ -1,0 +1,71 @@
+[package]
+name = "tempus"
+version = "0.23.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Dashboard planner for the Linux desktop: month/year calendar, follow-up schedule, AI chat box (opencode / Claude Code) and persistent sticky notes"
+readme = "README.md"
+keywords = ["tempus", "calendar", "dashboard", "sticky-notes", "egui"]
+categories = ["gui"]
+publish = false
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "x11",
+    "wayland",
+    "clipboard",
+    "links",
+] }
+# bundle the monochrome emoji fonts so the icons do not depend on system fonts
+egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }
+x11rb = { version = "0.13", features = ["randr"] }
+raw-window-handle = "0.6"
+ureq = "3"
+roxmltree = "0.21.2"
+libc = "0.2"
+rrule = "0.14"
+chrono-tz = "0.10"
+argon2 = { version = "0.5", features = ["zeroize"] }
+chacha20poly1305 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+zeroize = { version = "1.9.2", features = ["derive"] }
+oo7 = "0.7"
+tokio = { version = "1", features = ["rt", "net", "time"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+sha2 = "0.10"
+# the name of a desktop thumbnail is the MD5 of the file's URI (freedesktop spec)
+md-5 = "0.10"
+# same crate egui uses for the clipboard: read it back before wiping a copied secret
+arboard = { version = "3.7", default-features = false }
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4
+# release builds wrap silently on integer overflow by default; panic instead, as the
+# debug builds and tests do (rustc exploit-mitigations, ANSSI guide)
+overflow-checks = true
+
+[lib]
+name = "tempus"
+
+[[bin]]
+name = "tempus"
+path = "src/main.rs"
+
+[lints.rust]
+# unsafe only in boot/chat/crypt/lib/quit/sky/videoplay/wipe (syscalls, GL, the allocator); the other
+# modules say #![forbid(unsafe_code)] at the top (scripts/unsafe-policy.sh keeps this list true)
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"

@@ -1,0 +1,45 @@
+# The same gate as the pre-commit hook and the release: scripts/check.sh.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+# a newer push to the same pull request replaces the older run; nothing else is cancelled
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for eframe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Supply-chain tools (pinned)
+        run: cargo install --locked cargo-deny@0.20.2 cargo-audit@0.23.0
+      - name: Gate
+        env:
+          SECURITY_ONLINE: "1"
+        run: scripts/check.sh
+      # Cargo.toml and the README promise Rust 1.95; the gate above only uses stable,
+      # so code or a dependency needing a newer compiler passed unnoticed
+      - name: Minimum Rust version (rust-version in Cargo.toml)
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --locked --all-targets

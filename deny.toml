@@ -1,0 +1,27 @@
+# cargo-deny settings: `cargo deny --offline check` (scripts/security-check.sh runs it).
+# Uses the local RustSec copy that the daily repo check pulls (~/.cargo/advisory-dbs).
+
+[advisories]
+ignore = [
+    # chrono and chrono-tz are marked unmaintained (no fix exists); rrule needs both.
+    # No vulnerability is filed against them. Look again when rrule moves off chrono.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no replacement in rrule" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained, no replacement in rrule" },
+]
+
+[licenses]
+allow = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+    "ISC", "Zlib", "Unicode-3.0", "BSL-1.0", "MPL-2.0", "OFL-1.1", "Ubuntu-font-1.0",
+    "Unlicense", "0BSD", "CDLA-Permissive-2.0", "GPL-3.0-or-later",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+# crates.io only: no git dependencies, no other registries
+unknown-registry = "deny"
+unknown-git = "deny"

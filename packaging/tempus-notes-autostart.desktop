@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tempus sticky notes
+Comment=Reopen Tempus sticky notes after login
+Exec=tempus notes
+Icon=tempus
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
