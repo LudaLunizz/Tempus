@@ -5,6 +5,8 @@ It runs as a normal app: start it from the app menu or the dock, pin it to the d
 where you left it (size, screen, maximised). Starting it again brings the open window to the front.
 Press F11 to put it fullscreen on a second screen.
 
+<img src="docs/demo.gif" width="860" alt="Tempus dashboard: day, follow-ups, almanac, timer, weather, news and cards you can move">
+
 Everything is local. Your data is JSON in `~/.local/share/tempus`, encrypted with a key kept in
 the GNOME keyring. Tempus only goes online for the news (Google News RSS: the country edition you
 picked), the weather (Open-Meteo: the town you set, and while you type one, the letters typed so
