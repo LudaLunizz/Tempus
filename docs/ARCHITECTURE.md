@@ -79,6 +79,9 @@ fails yet, which is a gap, not a pass.
     cargo-deny and its local advisory database are there, `install.sh` refuses to build otherwise,
     else it builds and says the check was skipped). Pinned by `scripts/check.sh` through
     `scripts/security-check.sh`.
+12. **Release tarballs name the third-party code in the binary** (`THIRD-PARTY-NOTICES.txt`: every crate,
+    font and bundled C library with its licence text, made by cargo-about from `about.toml`). Pinned by
+    `scripts/check.sh` through `scripts/security-check.sh`, where any cargo-about warning fails.
 
 ## Known gaps
 

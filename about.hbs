@@ -1,0 +1,27 @@
+Third-party notices for the tempus binary
+=========================================
+
+Tempus is licensed under GPL-3.0-or-later (see LICENSE). The tempus binary also
+contains the Rust crates below, with the fonts and C code some of them bundle.
+Each section below is one licence text, after the list of crates it covers.
+Where a crate offers a choice of licences (such as MIT OR Apache-2.0), the one
+quoted is the one Tempus uses it under. A crate that ships no licence file gets
+the standard text of its licence, with its authors named in the list above it.
+Made by cargo-about from Cargo.lock for x86_64-unknown-linux-gnu.
+
+Licences, with the number of crates under each:
+{{#each overview}}
+  {{{name}}}: {{count}}
+{{/each}}
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.authors}}, {{#each crate.authors}}{{#unless @first}}; {{/unless}}{{{this}}}{{/each}}{{/if}}{{#if crate.repository}}, {{{crate.repository}}}{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+
+{{{text}}}
+{{/each}}

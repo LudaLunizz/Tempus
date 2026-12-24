@@ -45,13 +45,19 @@ jobs:
           toolchain: stable
       # no build cache here: a release is built from scratch
       - run: cargo build --release --locked
+      # the licences of the crates, fonts and C code in the binary (about.toml); the ci job
+      # above already made this file with warnings counted as failures (scripts/security-check.sh)
+      - name: Third-party notices
+        run: |
+          cargo install --locked --features cli cargo-about@0.9.3
+          cargo about generate --locked --fail about.hbs -o THIRD-PARTY-NOTICES.txt
       - name: Package
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           name="tempus-$VERSION-x86_64-linux"
           mkdir -p "dist/$name"
-          cp target/release/tempus LICENSE README.md install.sh "dist/$name/"
+          cp target/release/tempus LICENSE THIRD-PARTY-NOTICES.txt README.md install.sh "dist/$name/"
           cp -r packaging assets "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS.txt)

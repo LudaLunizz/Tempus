@@ -314,8 +314,9 @@ other files but none of Tempus's is left alone: no permission change, no temp-fi
 - Binary: PIE, NX, full RELRO and stack probes (rustc defaults on Linux x86-64).
 - Dependencies: `scripts/check.sh` runs the whole gate (the `unsafe` policy, tests, clippy with
   warnings as errors and `scripts/security-check.sh`); `scripts/security-check.sh` itself runs
-  cargo-deny (RustSec advisories, licences, crates.io only, see `deny.toml`), cargo-audit, clippy,
-  and lists waiting updates, all offline. When cargo-deny and its local advisory database are
+  cargo-deny (RustSec advisories, licences, crates.io only, see `deny.toml`), cargo-audit,
+  cargo-about (the release's third-party notices, see `about.toml`), clippy, and lists waiting
+  updates, all offline. When cargo-deny and its local advisory database are
   there, `install.sh` refuses to build when a dependency has a known vulnerability (without them
   it builds and says the check was skipped). The release tarball's `install.sh` installs the
   built `tempus` next to it and needs no Rust.
@@ -325,5 +326,8 @@ other files but none of Tempus's is left alone: no permission change, no temp-fi
 Copyright © 2026 LudaLunizz.
 
 Tempus is licensed under the GNU General Public License, version 3 or any later version (GPL-3.0-or-later, see [LICENSE](LICENSE)).
+
+Release tarballs also hold `THIRD-PARTY-NOTICES.txt`: the licences and copyright lines of the crates,
+fonts and C code compiled into the binary, made by cargo-about from `about.toml`.
 
 Contact: hello@ludalunizz.com.
