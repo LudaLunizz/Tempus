@@ -333,10 +333,16 @@ fn test_key() -> Option<Zeroizing<[u8; 32]>> {
 /// them opens. A check file alone is not enough: data copied back from a backup can
 /// belong to another key, and would otherwise all be set aside as damaged.
 fn opens_data(key: &[u8; 32]) -> bool {
-    let files = sealed_files();
+    opens_any(key, &sealed_files())
+}
+
+/// A kept copy (`.damaged-…`, `.newer-…`) is sealed under its original's name: with only
+/// such a copy left, the right key must still count as right.
+fn opens_any(key: &[u8; 32], files: &[PathBuf]) -> bool {
     files.is_empty()
         || files.iter().any(|p| {
-            std::fs::read(p).is_ok_and(|b| open_any(key, &crate::store::label_of(p), &b, /* allow_v1 = */ true).is_ok())
+            std::fs::read(p)
+                .is_ok_and(|b| open_any(key, &crate::store::label_of_original(p), &b, /* allow_v1 = */ true).is_ok())
         })
 }
 
@@ -908,6 +914,18 @@ mod tests {
         assert!(!data_is_v2(std::slice::from_ref(&old)), "only old files: v1 until converted");
         std::fs::write(&new, seal_v2(&k, "chat.json", b"{}").unwrap()).unwrap();
         assert!(data_is_v2(&[old.clone(), new.clone()]), "one new file: old ones stay refused");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_kept_copy_alone_still_proves_the_key() {
+        let d = std::env::temp_dir().join(format!("tempus-keptcopy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        let k = [4u8; 32];
+        let kept = d.join("planner.json.damaged-20261225-0600");
+        std::fs::write(&kept, seal_v2(&k, "planner.json", b"{").unwrap()).unwrap();
+        assert!(opens_any(&k, std::slice::from_ref(&kept)));
+        assert!(!opens_any(&[5u8; 32], &[kept]));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
