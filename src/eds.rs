@@ -76,6 +76,7 @@ pub fn fetch_calendars() -> Result<Vec<EdsCalendar>, String> {
     let mut seen = std::collections::HashSet::new();
     let mut unreadable: Vec<(String, String, Color32)> = Vec::new();
     for base in [&data_dir, &cache_dir] {
+        // lint-allow(swallowed-error): a missing calendar folder simply holds no calendars
         let Ok(rd) = fs::read_dir(base) else { continue };
         for entry in rd.flatten() {
             let dir = entry.path();
@@ -137,6 +138,7 @@ fn source_info(config_dir: &Path, dir_name: &str) -> Option<(String, Color32)> {
         candidates.insert(0, "system-calendar.source".to_owned());
     }
     for candidate in candidates {
+        // lint-allow(swallowed-error): the next candidate file is tried; a missing one is the normal case
         let Ok(text) = fs::read_to_string(config_dir.join(candidate)) else {
             continue;
         };
@@ -1413,7 +1415,7 @@ END:VCALENDAR\r\n";
 
     #[test]
     fn source_names() {
-        let dir = std::env::temp_dir().join(format!("tempus-eds-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tempus-eds-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("system-calendar.source"),

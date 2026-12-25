@@ -747,8 +747,8 @@ fn nearest(v: f32, lines: &[f32], within: f32) -> Option<f32> {
 /// A moved card pulled onto a nearby edge, when that does not make it overlap.
 fn snap_move(r: R, others: &[R], sx: f32, sy: f32) -> R {
     let ok = |c: &R| c.valid() && !others.iter().any(|o| o.overlaps(c));
-    let xs = lines(others, true);
-    let ys = lines(others, false);
+    let xs = lines(others, /* x = */ true);
+    let ys = lines(others, /* x = */ false);
     let mut out = r;
     let dx = [nearest(r.x0, &xs, sx), nearest(r.x1, &xs, sx)]
         .into_iter()
@@ -786,8 +786,8 @@ pub fn resize(
     sy: f32,
 ) -> R {
     let mut out = start;
-    let xs = lines(others, true);
-    let ys = lines(others, false);
+    let xs = lines(others, /* x = */ true);
+    let ys = lines(others, /* x = */ false);
     // `cur`: the edge before the drag. A card already below the minimum (the window
     // got smaller) has lo > hi: then the edge stays where it is, never out of the area.
     // `grow`: +1 for the right/bottom edge, -1 for the left/top edge. In that case the
@@ -1106,8 +1106,7 @@ mod tests {
 
     #[test]
     fn a_card_from_a_newer_build_is_left_out_not_the_layout() {
-        let dir = std::env::temp_dir().join(format!("tempus-layout-new-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = std::env::temp_dir().join(format!("tempus-layout-new-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("layout.json");
         crate::crypt::set_test_key();
@@ -1130,8 +1129,7 @@ mod tests {
 
     #[test]
     fn a_known_card_with_a_broken_place_is_damage_not_newer() {
-        let dir = std::env::temp_dir().join(format!("tempus-layout-bad-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = std::env::temp_dir().join(format!("tempus-layout-bad-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("layout.json");
         crate::crypt::set_test_key();
@@ -1150,7 +1148,7 @@ mod tests {
 
     #[test]
     fn damaged_layout_is_kept_aside() {
-        let dir = std::env::temp_dir().join(format!("tempus-layout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tempus-layout-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("layout.json");
         assert!(load_from(&p, true).complete());

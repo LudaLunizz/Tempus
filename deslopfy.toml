@@ -1,0 +1,6 @@
+# Settings for `cargo deslopfy` (https://github.com/Miki000000/deslopfy).
+
+[rules]
+# Errors here are sentences shown to people (the safes' "damaged: ..." lines, status texts in
+# the cards); turning them into strings is the design, not a loss.
+flattened-error = { off = "errors are sentences shown to people in the cards" }

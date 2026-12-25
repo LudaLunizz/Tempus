@@ -95,6 +95,7 @@ pub fn run_note(id: Option<String>, at: Option<[f32; 2]>) -> eframe::Result {
         // lock file goes with it), so do not bring it back empty
         eprintln!("tempus: note {id} does not exist");
         // the lock file this run made: the note file is gone, so nothing else needs it
+        // lint-allow(drop-call-result): the lock file goes with the note; one left behind is taken over at the next start
         let _ = std::fs::remove_file(lock_path(&id));
         drop(lock);
         return Ok(());
@@ -229,6 +230,7 @@ fn hide_marker() -> std::path::PathBuf {
 }
 
 fn hide_marker_time() -> Option<std::time::SystemTime> {
+    // lint-allow(swallowed-error): no file yet has no time stamp; the next check looks again
     std::fs::metadata(hide_marker()).and_then(|m| m.modified()).ok()
 }
 
@@ -343,6 +345,7 @@ impl NoteApp {
         // the settings file's time first, then its opacity: a save by the dashboard in
         // between is then seen at the first check (it only took a baseline there, so a
         // note started together with the dashboard at login could keep an old opacity)
+        // lint-allow(swallowed-error): no file yet has no time stamp; the next check looks again
         let settings_time = std::fs::metadata(store::tempus_file()).and_then(|m| m.modified()).ok();
         let opacity = store::read_note_opacity().unwrap_or(1.0);
         Self {
@@ -426,6 +429,7 @@ impl NoteApp {
         }
         let mtime = std::fs::metadata(store::tempus_file())
             .and_then(|m| m.modified())
+            // lint-allow(swallowed-error): no file yet has no time stamp; the next check looks again
             .ok();
         let seen = self.opacity_checked.map(|(_, m)| m);
         self.opacity_checked = Some((now, mtime));
@@ -525,6 +529,7 @@ impl NoteApp {
                                 }
                             }
                             // its lock file too, while it is still held
+                            // lint-allow(drop-call-result): the lock file goes with the note; one left behind is taken over at the next start
                             let _ = std::fs::remove_file(lock_path(&self.note.id));
                             self.gone = true;
                             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -619,7 +624,7 @@ impl NoteApp {
                         )
                         .clicked()
                         {
-                            self.hide(ui.ctx(), true);
+                            self.hide(ui.ctx(), /* hidden = */ true);
                         }
                         // the rest of the header is the drag handle
                         let rest = ui.available_rect_before_wrap();
@@ -695,6 +700,7 @@ impl NoteApp {
             && if std::env::var_os("TEMPUS_WAYLAND").is_some() {
                 lock_taken()
             } else {
+                // lint-allow(result-to-default): no X connection: the lock file is the only other sign the note is open
                 x11::pid_has_window(pid).unwrap_or_else(|_| lock_taken())
             };
         if shown {
@@ -784,7 +790,7 @@ impl eframe::App for NoteApp {
                 Err(e) => eprintln!("tempus: window setup failed: {e}"),
             }
             if self.note.grouped
-                && let Err(e) = x11::set_grouped(win, true)
+                && let Err(e) = x11::set_grouped(win, /* grouped = */ true)
             {
                 eprintln!("tempus: group mark failed: {e}");
             }

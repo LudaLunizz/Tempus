@@ -38,6 +38,7 @@ const NO_READING_RUN: u8 = 5;
 /// (nouveau, Intel, a virtual machine).
 pub fn read_busy() -> Option<u32> {
     let mut best = None;
+    // lint-allow(swallowed-error): no DRM devices means no GPU load to show
     for entry in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();

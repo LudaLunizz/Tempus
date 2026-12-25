@@ -20,12 +20,12 @@
 
 #![forbid(unsafe_code)]
 
-use crate::crypt::{is_v1, open_bound, open_named, open_with, seal_named, seal_with};
+use crate::crypt::{is_v1, open_bound, open_named, open_with, seal_named};
 use crate::store;
 use crate::stream;
 use crate::theme;
 use crate::videoplay;
-use crate::secure::{self, Kdf, DEFAULT_KDF, MIN_PASSWORD};
+use crate::secure::{self, Header, Kdf, DEFAULT_KDF, MIN_PASSWORD};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use eframe::egui::{self, Key as EKey, RichText, TextureHandle};
 use serde::{Deserialize, Serialize};
@@ -70,17 +70,6 @@ fn thumb_path(d: &Path, id: u64) -> PathBuf {
     d.join(format!("{id}.thumb"))
 }
 
-#[derive(Serialize, Deserialize)]
-struct Header {
-    format: String,
-    m_kib: u32,
-    t: u32,
-    p: u32,
-    salt: String,
-    /// The master key, sealed with the password key.
-    wrapped: String,
-}
-
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Photo {
@@ -122,18 +111,7 @@ fn kdf_ok(h: &Header) -> bool {
 /// `bound`: every file of the safe is in the name-bound format (the key is then
 /// wrapped bound too, and old-format files are refused from then on).
 fn write_header(d: &Path, pw: &str, master: &[u8; 32], kdf: Kdf, bound: bool) -> io::Result<()> {
-    let salt = secure::random::<16>()?;
-    let pk = secure::derive(pw.as_bytes(), &salt, kdf)?;
-    let wrapped = if bound { seal_named(&pk, HEADER_LABEL, master)? } else { seal_with(&pk, master)? };
-    let h = Header {
-        format: FORMAT.into(),
-        m_kib: kdf.m_kib,
-        t: kdf.t,
-        p: kdf.p,
-        salt: B64.encode(salt),
-        wrapped: B64.encode(wrapped),
-    };
-    secure::write_private(&header_path(d), &serde_json::to_vec_pretty(&h).map_err(io::Error::other)?)
+    secure::write_header(&header_path(d), FORMAT, HEADER_LABEL, pw, master, kdf, bound)
 }
 
 pub fn create(d: &Path, pw: &str, kdf: Kdf) -> io::Result<(MasterKey, Index)> {
@@ -153,7 +131,7 @@ pub fn create(d: &Path, pw: &str, kdf: Kdf) -> io::Result<(MasterKey, Index)> {
     // Tempus is stopped in between (the key derivation takes a second), and every
     // later try was refused as "photos without their safe.json". No index.bin opens as
     // an empty safe, so one that cannot be written now is no harm.
-    write_header(d, pw, &master, kdf, true)?;
+    write_header(d, pw, &master, kdf, /* bound = */ true)?;
     if let Err(e) = save_index(d, &master, &index) {
         eprintln!("tempus: photo list not written yet ({e}); the safe opens empty");
     }
@@ -217,7 +195,7 @@ pub fn unlock(d: &Path, pw: &str) -> Result<(MasterKey, Index), OpenError> {
     // and one old file can stand in for another for ever)
     index.bound = bound
         || (convert_old_files(d, &master)
-            && write_header(d, pw, &master, kdf, true)
+            && write_header(d, pw, &master, kdf, /* bound = */ true)
                 .map_err(|e| eprintln!("tempus: could not mark the photo safe as converted ({e})"))
                 .is_ok());
     // no list, or an older one put back from a backup: new pictures must not get the
@@ -299,6 +277,7 @@ fn convert_old_files(d: &Path, master: &[u8; 32]) -> bool {
             all = false;
             continue;
         };
+        // lint-allow(swallowed-error): not ours or damaged: it would not open anyway and stays as it is
         let Ok(plain) = open_with(master, &b) else { continue };
         if let Err(e) = write_sealed(&p, master, &plain) {
             eprintln!("tempus: could not convert {} ({e})", p.display());
@@ -421,14 +400,16 @@ pub fn import_one(d: &Path, master: &[u8; 32], id: u64, src: &Path) -> Result<Ph
         write_item(&tp, master, &tbytes).map_err(io)?;
         // read it back before anyone relies on it (the original may be removed after this)
         // (just written in the bound format)
-        let back = read_sealed(&ip, master, true).map_err(io)?;
+        let back = read_sealed(&ip, master, /* bound = */ true).map_err(io)?;
         if back.as_slice() != bytes.as_slice() {
             return Err("the stored copy did not read back the same".to_owned());
         }
         Ok(())
     })();
     if let Err(e) = stored {
+        // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
         let _ = std::fs::remove_file(&ip);
+        // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
         let _ = std::fs::remove_file(&tp);
         return Err(e);
     }
@@ -479,6 +460,7 @@ fn run_tool(cmd: &mut std::process::Command) -> Option<Zeroizing<Vec<u8>>> {
 /// The path as ffmpeg must get it: `file:` + absolute, so a name such as "http:x" or
 /// "-y" is never read as a protocol or an option.
 fn ff_path(src: &Path) -> std::ffi::OsString {
+    // lint-allow(swallowed-error): a path that cannot be resolved is still made absolute below for ffmpeg
     let abs = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
     let mut s = std::ffi::OsString::from("file:");
     s.push(abs);
@@ -574,7 +556,9 @@ fn import_video(d: &Path, master: &[u8; 32], id: u64, src: &Path) -> Result<Phot
         Ok(())
     })();
     if let Err(e) = stored {
+        // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
         let _ = std::fs::remove_file(&ip);
+        // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
         let _ = std::fs::remove_file(&tp);
         return Err(e);
     }
@@ -836,12 +820,7 @@ impl PhotosUi {
     }
 
     fn clear_fields(&mut self) {
-        if !(self.pw.is_empty() && self.pw2.is_empty() && self.pw3.is_empty()) {
-            crate::store::forget_typed_text();
-        }
-        self.pw.zeroize();
-        self.pw2.zeroize();
-        self.pw3.zeroize();
+        secure::clear_typed([&mut self.pw, &mut self.pw2, &mut self.pw3]);
     }
 
     /// Lock: forget the key, the list and every decoded picture, at once. Photos still
@@ -931,9 +910,7 @@ impl PhotosUi {
     }
 
     fn message(&self, ui: &mut egui::Ui) {
-        if let Some((m, err)) = &self.msg {
-            ui.label(RichText::new(m).color(if *err { theme::OVERDUE } else { theme::MUTED }));
-        }
+        theme::message(ui, self.msg.as_ref());
     }
 
     // ---------------------------------------------------------- jobs
@@ -979,7 +956,9 @@ impl PhotosUi {
                 .unwrap_or_else(|_| {
                     // a panic after the first file was written left <id>.img / <id>.thumb on
                     // disk with no entry in the list: gone for good, and the id is spent
+                    // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
                     let _ = std::fs::remove_file(img_path(&d, first + i as u64));
+                    // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
                     let _ = std::fs::remove_file(thumb_path(&d, first + i as u64));
                     Err("cannot read this picture".into())
                 });
@@ -1223,7 +1202,6 @@ impl PhotosUi {
                 (format!("Added {ok} of {}{left_out}. Problems: {}", imp.total, imp.failed.join("; ")), true)
             });
         }
-        // export
         if let Some((ids, rx)) = &self.export {
             match rx.try_recv() {
                 Ok(answer) => {
@@ -1583,7 +1561,6 @@ impl PhotosUi {
                      with the desktop's thumbnail of it and its line in the recently used files. \
                      A normal delete: on an SSD/HDD the old data may still be recoverable with special tools.",
                 );
-            // albums
             let albums = self.albums();
             let label = match &self.album {
                 None => "All pictures".to_owned(),
@@ -1890,7 +1867,9 @@ impl PhotosUi {
                 if self.player.as_ref().is_some_and(|p| p.id == id) {
                     self.player = None;
                 }
+                // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
                 let _ = std::fs::remove_file(img_path(&self.dir, id));
+                // lint-allow(drop-call-result): cleanup after a failure that is reported; a missing file is fine
                 let _ = std::fs::remove_file(thumb_path(&self.dir, id));
                 self.thumbs.remove(&id);
                 self.thumb_used.remove(&id);
@@ -2063,6 +2042,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::crypt::seal_with;
 
     const FAST: Kdf = Kdf { m_kib: 64, t: 1, p: 1 };
 
@@ -2387,6 +2367,7 @@ mod tests {
         let d = tmp();
         std::fs::create_dir_all(&d).unwrap();
         if probe_video(Path::new("/nonexistent")).is_ok_and(|i| i.is_none()) {
+            // lint-allow(test-cannot-fail): the test needs ffprobe; without it on the machine there is nothing to check
             return; // no ffprobe
         }
         let (master, _) = create(&d, "photo-pass", FAST).unwrap();

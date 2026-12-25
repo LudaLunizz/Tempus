@@ -141,6 +141,7 @@ impl GroupMove {
         let mut wins = vec![(win, x, y)];
         for w in clients.into_iter().filter(|&w| w != win) {
             // a window closed meanwhile: skipped
+            // lint-allow(swallowed-error): a window closed meanwhile is skipped
             let Ok(r) = conn.get_property(false, w, group, AtomEnum::CARDINAL, 0, 1)?.reply() else {
                 continue;
             };
@@ -214,6 +215,7 @@ pub fn monitors_points() -> Option<Vec<[f32; 4]>> {
 pub fn pointer_points() -> Option<[f32; 2]> {
     let (conn, screen) = x11rb::connect(None).ok()?;
     let root = conn.setup().roots[screen].root;
+    // lint-allow(swallowed-error): no pointer to read means no position to give
     let (x, y) = pointer_pos(&conn, root).ok()?;
     let k = scale_factor();
     Some([(x as f64 / k) as f32, (y as f64 / k) as f32])
@@ -288,6 +290,7 @@ pub fn pid_has_window(pid: u32) -> Result<bool, Box<dyn std::error::Error>> {
         .unwrap_or_default();
     for w in clients {
         // a window closed meanwhile: skipped
+        // lint-allow(swallowed-error): a window closed meanwhile is skipped
         let Ok(r) = conn.get_property(false, w, wm_pid, AtomEnum::CARDINAL, 0, 1)?.reply() else { continue };
         if r.value32().and_then(|mut v| v.next()) == Some(pid) {
             return Ok(true);

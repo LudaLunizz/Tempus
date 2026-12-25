@@ -135,3 +135,10 @@ pub fn dark_visuals() -> egui::Visuals {
     w.noninteractive.corner_radius = 8.into();
     v
 }
+
+/// A status line under a form: red for an error, grey otherwise.
+pub fn message(ui: &mut egui::Ui, msg: Option<&(String, bool)>) {
+    if let Some((m, err)) = msg {
+        ui.label(egui::RichText::new(m).color(if *err { OVERDUE } else { MUTED }));
+    }
+}

@@ -14,10 +14,10 @@
 
 #![forbid(unsafe_code)]
 
-use crate::crypt::{is_v1, open_bound, open_named, open_with, seal_named, seal_with};
+use crate::crypt::{is_v1, open_bound, open_named, open_with, seal_named};
 use crate::store;
 use crate::theme;
-use crate::secure::{self, Kdf, DEFAULT_KDF, MIN_PASSWORD};
+use crate::secure::{self, Header, Kdf, DEFAULT_KDF, MIN_PASSWORD};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use eframe::egui::{self, Key as EKey, RichText};
 use serde::{Deserialize, Serialize};
@@ -41,17 +41,6 @@ fn header_path(d: &Path) -> PathBuf {
 }
 fn docs_path(d: &Path) -> PathBuf {
     d.join("docs.bin")
-}
-
-#[derive(Serialize, Deserialize)]
-struct Header {
-    format: String,
-    m_kib: u32,
-    t: u32,
-    p: u32,
-    salt: String,
-    /// The master key, sealed with the password key.
-    wrapped: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq, Zeroize)]
@@ -85,18 +74,7 @@ const HEADER_LABEL: &str = "sealed/sealed.json";
 
 /// `bound`: docs.bin is in the name-bound format (old-format files are refused from then on).
 fn write_header(d: &Path, pw: &str, master: &[u8; 32], kdf: Kdf, bound: bool) -> io::Result<()> {
-    let salt = secure::random::<16>()?;
-    let pk = secure::derive(pw.as_bytes(), &salt, kdf)?;
-    let wrapped = if bound { seal_named(&pk, HEADER_LABEL, master)? } else { seal_with(&pk, master)? };
-    let h = Header {
-        format: FORMAT.into(),
-        m_kib: kdf.m_kib,
-        t: kdf.t,
-        p: kdf.p,
-        salt: B64.encode(salt),
-        wrapped: B64.encode(wrapped),
-    };
-    secure::write_private(&header_path(d), &serde_json::to_vec_pretty(&h).map_err(io::Error::other)?)
+    secure::write_header(&header_path(d), FORMAT, HEADER_LABEL, pw, master, kdf, bound)
 }
 
 pub fn create(d: &Path, pw: &str, kdf: Kdf) -> io::Result<(MasterKey, Docs)> {
@@ -114,7 +92,7 @@ pub fn create(d: &Path, pw: &str, kdf: Kdf) -> io::Result<(MasterKey, Docs)> {
     let docs = Docs { next_id: 1, docs: Vec::new() };
     // the header first: a crash after it leaves a set without docs.bin, which `unlock`
     // reads as empty (the other order would leave a docs.bin under a key nobody has)
-    write_header(d, pw, &master, kdf, true)?;
+    write_header(d, pw, &master, kdf, /* bound = */ true)?;
     save_docs(d, &master, &docs)?;
     Ok((master, docs))
 }
@@ -161,7 +139,7 @@ pub fn unlock(d: &Path, pw: &str) -> Result<(MasterKey, Docs), OpenError> {
     // a set from before the name-bound format: docs.bin is rewritten in it once, then
     // the header says so and the old format is refused (an old docs.bin put back from
     // a backup must not open silently)
-    if !bound && (!old || save_docs(d, &master, &docs).is_ok()) && let Err(e) = write_header(d, pw, &master, kdf, true) {
+    if !bound && (!old || save_docs(d, &master, &docs).is_ok()) && let Err(e) = write_header(d, pw, &master, kdf, /* bound = */ true) {
         eprintln!("tempus: could not mark the sealed documents as converted ({e})");
     }
     Ok((master, docs))
@@ -290,12 +268,7 @@ impl SealedUi {
     }
 
     fn clear_fields(&mut self) {
-        if !(self.pw.is_empty() && self.pw2.is_empty() && self.pw3.is_empty()) {
-            crate::store::forget_typed_text();
-        }
-        self.pw.zeroize();
-        self.pw2.zeroize();
-        self.pw3.zeroize();
+        secure::clear_typed([&mut self.pw, &mut self.pw2, &mut self.pw3]);
     }
 
     /// Save what was typed (if anything) now. False when that failed (retried later).
@@ -438,9 +411,7 @@ impl SealedUi {
     }
 
     fn message(&self, ui: &mut egui::Ui) {
-        if let Some((m, err)) = &self.msg {
-            ui.label(RichText::new(m).color(if *err { theme::OVERDUE } else { theme::MUTED }));
-        }
+        theme::message(ui, self.msg.as_ref());
     }
 
     fn poll_export(&mut self) {
@@ -837,13 +808,12 @@ fn body_id(id: u64) -> egui::Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypt::seal_with;
 
     const FAST: Kdf = Kdf { m_kib: 64, t: 1, p: 1 };
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tempus-sealed-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+        std::env::temp_dir().join(format!("tempus-sealed-{name}-{}", uuid::Uuid::new_v4()))
     }
 
     #[test]
@@ -872,7 +842,7 @@ mod tests {
         assert_eq!(back.docs.len(), 1);
         assert_eq!(back.docs[0].body, "Everything to the cat.");
         assert_eq!(unlock(&d, "wrong horse").unwrap_err(), OpenError::WrongPassword);
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -886,7 +856,7 @@ mod tests {
         ));
         // nothing changed: the old password still opens it
         assert!(unlock(&d, "first password").is_ok());
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -899,7 +869,7 @@ mod tests {
         change_password(&d, "first password", "second password", FAST, None).unwrap();
         assert_eq!(unlock(&d, "first password").unwrap_err(), OpenError::WrongPassword);
         assert_eq!(unlock(&d, "second password").unwrap().1.docs[0].body, "y");
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -913,7 +883,7 @@ mod tests {
         let old = seal_with(&master, br#"{"next_id":7,"docs":[]}"#).unwrap();
         std::fs::write(docs_path(&d), &old).unwrap();
         assert!(matches!(unlock(&d, "correct horse"), Err(OpenError::Damaged(_))));
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -933,7 +903,7 @@ mod tests {
         std::fs::write(docs_path(&d), &old).unwrap();
         assert!(matches!(unlock(&d, "correct horse"), Err(OpenError::Damaged(_))));
         drop(m);
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -946,7 +916,7 @@ mod tests {
         let (_, bound, _) = master_key(&d, "second password").unwrap();
         assert!(bound);
         assert_eq!(unlock(&d, "second password").unwrap().1.next_id, 3);
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -954,7 +924,7 @@ mod tests {
         let d = tmp("twice");
         create(&d, "password one", FAST).unwrap();
         assert!(create(&d, "password two", FAST).is_err());
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -965,6 +935,6 @@ mod tests {
         std::fs::remove_file(docs_path(&d)).unwrap();
         let (_, docs) = unlock(&d, "pw").unwrap();
         assert!(docs.docs.is_empty());
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

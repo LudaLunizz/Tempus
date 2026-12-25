@@ -84,6 +84,7 @@ pub fn catch_early() {
 /// marker, so every note fades out together instead of at its next 1-2 s wake-up.
 /// Without it (inotify failed) the regular wake-ups still find the file, only later.
 pub fn watch_file(ctx: &egui::Context, dir: &Path, name: &str) {
+    // lint-allow(swallowed-error): a path with a NUL byte cannot be watched; the regular wake-ups still find the file
     let Ok(dir) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else { return };
     // SAFETY: a plain syscall with no pointers.
     let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
@@ -128,6 +129,7 @@ pub fn requested() -> bool {
 /// The running binary as `/proc/<pid>/exe` shows it, without the " (deleted)" mark that
 /// appears once the file was replaced by a new install.
 pub fn exe_of(pid: &str) -> Option<PathBuf> {
+    // lint-allow(swallowed-error): the process has gone or is not ours to read: nothing to match
     let p = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
     let s = p.to_string_lossy();
     Some(PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s)))
@@ -138,6 +140,7 @@ pub fn exe_of(pid: &str) -> Option<PathBuf> {
 /// folder), with symlinks and a trailing `/` gone. `XDG_DATA_HOME=/tmp/t tempus` is
 /// another Tempus than the user's; `TEMPUS_DATA_DIR=~/.local/share/tempus` the same.
 fn data_dir_of(pid: &str) -> Option<PathBuf> {
+    // lint-allow(swallowed-error): the process has gone or is not ours to read: nothing to match
     let env = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
     let get = |name: &str| {
         let key = format!("{name}=");
@@ -149,12 +152,14 @@ fn data_dir_of(pid: &str) -> Option<PathBuf> {
     let dir = if dir.is_absolute() {
         dir
     } else {
+        // lint-allow(swallowed-error): the process has gone or is not ours to read: nothing to match
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.join(dir)
     };
     Some(resolved(dir))
 }
 
 fn resolved(dir: PathBuf) -> PathBuf {
+    // lint-allow(swallowed-error): a folder that is gone is compared by its plain path
     std::fs::canonicalize(&dir).unwrap_or(dir)
 }
 
@@ -217,6 +222,7 @@ fn alive(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
         .and_then(|s| s.rsplit_once(") ").map(|(_, r)| !r.starts_with(['Z', 'X'])))
+        // lint-allow(result-to-default): no stat file means the process has gone, so it is not running
         .unwrap_or(false)
 }
 
@@ -364,7 +370,7 @@ mod tests {
 
     #[test]
     fn old_planner_folder_is_used_until_moved() {
-        let home = std::env::temp_dir().join(format!("tempus-oldname-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("tempus-oldname-{}", uuid::Uuid::new_v4()));
         let share = home.join(".local/share");
         let h = home.clone().into_os_string();
         let d = || crate::store::data_dir_in(|k| (k == "HOME").then(|| h.clone()));
@@ -375,7 +381,7 @@ mod tests {
         assert_eq!(d(), share.join("planner"));
         std::fs::create_dir_all(share.join("tempus")).unwrap();
         assert_eq!(d(), share.join("tempus"));
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

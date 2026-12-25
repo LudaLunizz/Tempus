@@ -232,6 +232,7 @@ fn sweep_stale_tmp_in(root: &Path) -> usize {
         let mut n = 0;
         for e in rd.flatten() {
             let path = e.path();
+            // lint-allow(swallowed-error): a file removed meanwhile has nothing left to sweep
             let Ok(meta) = fs::symlink_metadata(&path) else { continue };
             if meta.is_dir() {
                 // the chat programs' own folder: their files are theirs (a
@@ -273,6 +274,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })();
     if written.is_err() {
         // a full disk must not leave one more temp file behind per failed save
+        // lint-allow(drop-call-result): cleanup after the write error that is returned below
         let _ = fs::remove_file(&tmp);
         return written;
     }
@@ -280,6 +282,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && let Ok(d) = fs::File::open(parent)
     {
+        // lint-allow(drop-call-result): the rename is done; a folder sync is extra safety some file systems refuse
         let _ = d.sync_all();
     }
     Ok(())
@@ -815,6 +818,7 @@ pub fn read_note_opacity() -> Option<f32> {
     struct PartSettings {
         note_opacity: f32,
     }
+    // lint-allow(swallowed-error): no settings file yet or unreadable: the default applies
     let bytes = read_file(&tempus_file()).ok()?;
     let p: Part = serde_json::from_slice(&bytes).ok()?;
     Some(clamp_note_opacity(p.settings.note_opacity))
@@ -841,6 +845,7 @@ pub fn read_sticky_notes() -> bool {
     read_file(&tempus_file())
         .ok()
         .and_then(|b| serde_json::from_slice::<Part>(&b).ok())
+        // lint-allow(result-to-default): no settings file yet or unreadable: the default applies
         .map_or(sticky_notes_default(), |p| p.settings.sticky_notes)
 }
 
@@ -1103,6 +1108,7 @@ pub fn list_notes() -> Vec<Note> {
             // replaced by an empty one that its process would then save over it
             let bytes = read_file(&p)
                 .inspect_err(|e| eprintln!("tempus: cannot read {} ({e})", p.display()))
+                // lint-allow(swallowed-error): the error is logged by inspect_err just above
                 .ok()?;
             let mut n: Note = serde_json::from_slice(&bytes)
                 .inspect_err(|e| eprintln!("tempus: cannot read {} ({e})", p.display()))
@@ -1172,7 +1178,7 @@ mod tests {
 
     #[test]
     fn damaged_copies_are_never_overwritten() {
-        let dir = std::env::temp_dir().join(format!("tempus-aside-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tempus-aside-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("x.json");
         for body in [b"one".as_slice(), b"two"] {
@@ -1190,7 +1196,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_not_ours_is_recognised() {
-        let dir = std::env::temp_dir().join(format!("tempus-foreign-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tempus-foreign-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         // empty: a new data folder
         assert!(!has_foreign_content(&dir));
@@ -1207,7 +1213,7 @@ mod tests {
 
     #[test]
     fn stale_temp_files_are_recognised() {
-        let dir = std::env::temp_dir().join(format!("tempus-tmpsweep-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tempus-tmpsweep-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let old = dir.join("index.bin.4000000.7.tmp"); // a pid that is not running
         let keep = dir.join("notes.txt");
@@ -1271,7 +1277,7 @@ mod tests {
 
     #[test]
     fn no_copy_is_needed_of_a_file_that_is_gone() {
-        let dir = std::env::temp_dir().join(format!("tempus-gone-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tempus-gone-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(try_keep_copy(&dir.join("planner.json")));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);

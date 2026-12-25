@@ -531,7 +531,7 @@ impl Exchange {
         let bad = || format!("bad candles from {who}");
         let out = match self {
             Exchange::Binance | Exchange::BinanceUs | Exchange::Bitvavo | Exchange::Gemini => {
-                ohlc_rows(v.as_array().ok_or_else(bad)?, false)
+                ohlc_rows(v.as_array().ok_or_else(bad)?, /* secs = */ false)
             }
             Exchange::Bitstamp => {
                 let rows = v.pointer("/data/ohlc").and_then(|r| r.as_array()).ok_or_else(|| {
@@ -551,9 +551,10 @@ impl Exchange {
                     .collect()
             }
             Exchange::Bybit => {
-                ohlc_rows(v.pointer("/result/list").and_then(|r| r.as_array()).ok_or_else(bad)?, false)
+                ohlc_rows(v.pointer("/result/list").and_then(|r| r.as_array()).ok_or_else(bad)?, /* secs = */ false)
             }
             Exchange::Coinbase => {
+                // lint-allow(commented-out-code): this is the row layout of the API answer, not code
                 // [time (s), low, high, open, close, volume]
                 v.as_array()
                     .ok_or_else(bad)?
@@ -591,10 +592,10 @@ impl Exchange {
                     .and_then(|r| r.iter().find(|(k, _)| *k != "last").map(|(_, v)| v))
                     .and_then(|r| r.as_array())
                     .ok_or_else(bad)?;
-                ohlc_rows(rows, true)
+                ohlc_rows(rows, /* secs = */ true)
             }
             Exchange::Okx => {
-                ohlc_rows(v.get("data").and_then(|r| r.as_array()).ok_or_else(bad)?, false)
+                ohlc_rows(v.get("data").and_then(|r| r.as_array()).ok_or_else(bad)?, /* secs = */ false)
             }
         };
         Ok(out)

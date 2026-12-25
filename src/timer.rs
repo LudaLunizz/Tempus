@@ -258,7 +258,9 @@ impl Timer {
                 "Timer done",
                 &body,
             ]);
-        let _ = crate::store::spawn_reaped(&mut cmd);
+        if let Err(e) = crate::store::spawn_reaped(&mut cmd) {
+            eprintln!("tempus: cannot show the timer notification (notify-send: {e})");
+        }
         ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
             egui::UserAttentionType::Critical,
         ));
