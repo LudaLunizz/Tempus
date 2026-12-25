@@ -371,7 +371,7 @@ impl Summary {
 
     /// Average buy price of what is held, fees included.
     pub fn avg(&self) -> Option<f64> {
-        (self.qty > DUST).then(|| self.cost / self.qty)
+        (self.qty > DUST).then_some(self.cost / self.qty)
     }
 
     /// What selling everything now would bring, after the sell fee.
