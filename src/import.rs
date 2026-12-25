@@ -556,7 +556,7 @@ impl Layout {
                 (Fee, &["fee"], false),
                 (FeeCur, &["feecurrency"], false),
                 (Status, &["status"], false),
-                (Id, &["orderid"], false),
+                // no Id: the fill export has the order's id on each fill of it, as KuCoinOld
             ],
             Layout::KuCoinOld => &[
                 (When, &["tradecreatedat"], true),
@@ -1248,8 +1248,17 @@ pub fn plan(text: &str, existing: &[Trade], q: Quote) -> Result<Plan, String> {
                 || amount > MAX_BTC
                 || price > MAX_PRICE
                 || fee < 0.0
+                // else the trade could never be saved again from the Edit form
+                || fee > amount * price
             {
                 return Err("amount, price or fee out of range".into());
+            }
+            // a zoned time stamp skips `read_date`'s year check; a future day would count
+            // in the totals but never show in the history
+            if date < NaiveDate::from_ymd_opt(2009, 1, 3).unwrap_or(NaiveDate::MIN)
+                || date > chrono::Local::now().date_naive() + chrono::Days::new(1)
+            {
+                return Err(format!("date {date} out of range"));
             }
             Ok(Trade {
                 id: 0,
@@ -1557,6 +1566,19 @@ a3,2026-11-22T09:30:00.000Z,staking,,,,,ETH,0.01,,,\n";
     }
 
     #[test]
+    fn rows_a_typed_trade_would_refuse_are_bad_rows() {
+        // a zoned stamp before Bitcoin, one far ahead, and a fee above the trade's worth
+        let csv = "transactionId,executedAt,type,priceCurrency,priceAmount,sentCurrency,sentAmount,receivedCurrency,receivedAmount,feesCurrency,feesAmount,address\n\
+b1,2008-10-31T10:00:00.000Z,buy,EUR,54000,EUR,162,BTC,0.003,EUR,0.41,\n\
+b2,2062-01-05T10:00:00.000Z,buy,EUR,54000,EUR,162,BTC,0.003,EUR,0.41,\n\
+b3,2026-11-20T09:30:00.000Z,buy,EUR,60000,EUR,0.3,BTC,0.000005,EUR,0.5,\n\
+b4,2026-11-21T09:30:00.000Z,buy,EUR,54000,EUR,162,BTC,0.003,EUR,0.41,\n";
+        let p = plan(csv, &[], Quote::Eur).unwrap();
+        assert_eq!((p.new.len(), p.bad_count), (1, 3), "{p:?}");
+        assert_eq!(p.new[0].ext_id, "b4");
+    }
+
+    #[test]
     fn reads_a_spreadsheet_saved_copy() {
         let csv = "Timezone;Date;Time;Type;Currency;Amount;Quote Currency;Quote Price;Received / Paid Currency;Received / Paid Amount;Fee currency;Fee amount;Status;Transaction ID;Address\n\
 Europe/Amsterdam;10/09/2026;10:16;buy;BTC;0,01;EUR;52000,5;EUR;-520,005;EUR;1,3;Completed;\"tx;1\";\n";
@@ -1605,7 +1627,7 @@ Europe/Amsterdam;10/09/2026;10:16;buy;BTC;0,01;EUR;52000,5;EUR;-520,005;EUR;1,3;
     fn decimal_dots_in_a_decimal_comma_file() {
         let csv = "Date;Time;Type;Currency;Amount;Quote Currency;Quote Price;Fee currency;Fee amount;Transaction ID\n\
 2026-11-01;10:00:00;buy;BTC;0,01;EUR;52000.5;EUR;0.5;x\n\
-2026-11-02;10:00:00;buy;BTC;0,01;EUR;52,000.50;EUR;1.300;y\n";
+2026-11-02;10:00:00;buy;BTC;0,1;EUR;52,000.50;EUR;1.300;y\n";
         let p = plan(csv, &[], Quote::Eur).unwrap();
         assert_eq!((p.new[0].price, p.new[0].fee), (52000.5, 0.5));
         // "1.300" is a clean grouping of thousands in a decimal-comma file
@@ -1925,6 +1947,13 @@ F8123f94c-2580-4129-ae62-000000000004,2023-01-12T14:00:00+01:00,deposit,incoming
         let t = &eur(old).new[0];
         assert_eq!((t.amount, t.price, t.fee), (0.01, 30000.0, 0.3));
         assert_eq!(at(t), utc(2021, 6, 1, 0, 0, 0), "old exports are in Singapore time");
+        // the fill export: two fills of one order are two trades, not one "already in the log"
+        let fills = "UID,Account Type,Order ID,Symbol,Side,Order Type,Avg. Filled Price,Filled Amount,Filled Volume,Filled Volume (USDT),Filled Time(UTC+08:00),Fee,Tax,Maker/Taker,Fee Currency\n\
+28896117,mainAccount,65ba511276bd0500070149bd,BTC-EUR,BUY,LIMIT,40000,0.004,160,172,2024-01-31 14:55:54,0.16,,TAKER,EUR\n\
+28896117,mainAccount,65ba511276bd0500070149bd,BTC-EUR,BUY,LIMIT,40000,0.006,240,258,2024-01-31 14:55:55,0.24,,TAKER,EUR\n";
+        let p = eur(fills);
+        assert_eq!((p.new.len(), p.known), (2, 0), "{p:?}");
+        assert!(close(p.new.iter().map(|t| t.amount).sum::<f64>(), 0.01));
     }
 
     #[test]

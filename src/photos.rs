@@ -52,7 +52,9 @@ const MAX_VIDEO: u64 = 64 << 30;
 /// ffprobe / ffmpeg get this long per video before they are stopped.
 const TOOL_SECS: u64 = 60;
 
-type MasterKey = Zeroizing<[u8; 32]>;
+/// Shared, not copied: a key moved into a thread or a channel would leave its bytes in
+/// memory freed unwiped; one heap copy is wiped when the last holder goes.
+type MasterKey = std::sync::Arc<Zeroizing<[u8; 32]>>;
 
 pub fn dir() -> PathBuf {
     store::data_dir().join("photos")
@@ -125,7 +127,7 @@ pub fn create(d: &Path, pw: &str, kdf: Kdf) -> io::Result<(MasterKey, Index)> {
         ));
     }
     std::fs::create_dir_all(d)?;
-    let master = Zeroizing::new(secure::random::<32>()?);
+    let master = MasterKey::new(Zeroizing::new(secure::random::<32>()?));
     let index = Index { next_id: 1, photos: Vec::new(), bound: true };
     // the header first: an index.bin written before it is under a key nobody has if
     // Tempus is stopped in between (the key derivation takes a second), and every
@@ -160,7 +162,7 @@ fn header_key(d: &Path, pw: &str) -> Result<(MasterKey, bool, Kdf), OpenError> {
     let bound = !is_v1(&wrapped);
     let m = if bound { open_bound(&pk, HEADER_LABEL, &wrapped) } else { open_with(&pk, &wrapped) }
         .map_err(|_| OpenError::WrongPassword)?;
-    Ok((Zeroizing::new(m.as_slice().try_into().map_err(|_| damaged("key length".into()))?), bound, kdf))
+    Ok((MasterKey::new(Zeroizing::new(m.as_slice().try_into().map_err(|_| damaged("key length".into()))?)), bound, kdf))
 }
 
 /// New password for an open safe: checks the current one, then wraps the same key
@@ -171,7 +173,7 @@ fn change_password(d: &Path, old: &str, new: &str, master: &[u8; 32], bound: boo
         // a read error is not a wrong password: say what it is
         Err(OpenError::Damaged(e)) => Some(format!("Could not read the safe, the old password stays: {e}")),
         // the header of another safe (put back meanwhile): not this key
-        Ok((k, _, _)) if *k != *master => Some("The safe on disk is not the one that is open; nothing was changed".to_owned()),
+        Ok((k, _, _)) if **k != *master => Some("The safe on disk is not the one that is open; nothing was changed".to_owned()),
         // never weaker than the safe was
         Ok((_, _, old_kdf)) => write_header(d, new, master, DEFAULT_KDF.at_least(old_kdf), bound)
             .err()
@@ -628,7 +630,7 @@ fn free_name(dir: &Path, name: &str) -> PathBuf {
 // ------------------------------------------------------------------ background jobs
 
 enum ImportMsg {
-    Done(Photo, PathBuf),
+    Done(Photo, PathBuf, Seen),
     Failed(PathBuf, String),
 }
 
@@ -677,9 +679,30 @@ fn paths_of(raw: &[u8]) -> Vec<PathBuf> {
 
 /// Remove an original that is now in the safe. A link is refused: removing it would
 /// leave the picture itself where it was while the safe says the original is gone.
-fn remove_original(src: &Path) -> std::io::Result<()> {
+/// An original as it was just before it was read: it is removed only while it still is
+/// that file (a recording still being written, or a picture a sync tool replaced, is not).
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Seen {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: (i64, i64),
+}
+
+impl Seen {
+    fn of(src: &Path) -> std::io::Result<Seen> {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::symlink_metadata(src)?;
+        Ok(Seen { dev: m.dev(), ino: m.ino(), len: m.len(), mtime: (m.mtime(), m.mtime_nsec()) })
+    }
+}
+
+fn remove_original(src: &Path, seen: Seen) -> std::io::Result<()> {
     if std::fs::symlink_metadata(src)?.file_type().is_symlink() {
         return Err(std::io::Error::other("it is a link; the picture it points to is still there"));
+    }
+    if Seen::of(src)? != seen {
+        return Err(std::io::Error::other("it changed while it was added"));
     }
     std::fs::remove_file(src)
 }
@@ -949,6 +972,16 @@ impl PhotosUi {
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             for (i, p) in pics.into_iter().enumerate() {
+                // taken before the read: a change during it shows as a different file
+                let seen = match Seen::of(&p) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        if tx.send(ImportMsg::Failed(p, e.to_string())).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                };
                 // a picture that makes the decoder panic fails alone, not the whole batch
                 let one = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     import_one(&d, &master, first + i as u64, &p)
@@ -963,7 +996,7 @@ impl PhotosUi {
                     Err("cannot read this picture".into())
                 });
                 let msg = match one {
-                    Ok(photo) => ImportMsg::Done(photo, p),
+                    Ok(photo) => ImportMsg::Done(photo, p, seen),
                     Err(e) => ImportMsg::Failed(p, e),
                 };
                 if tx.send(msg).is_err() {
@@ -1113,10 +1146,10 @@ impl PhotosUi {
         if let Some(imp) = &mut self.import {
             // the photos that came in this frame: the list is saved once for all of them
             // (it is encrypted and written whole: once per photo made a big import stutter)
-            let mut added: Vec<PathBuf> = Vec::new();
+            let mut added: Vec<(PathBuf, Seen)> = Vec::new();
             loop {
                 match imp.rx.try_recv() {
-                    Ok(ImportMsg::Done(mut photo, src)) => {
+                    Ok(ImportMsg::Done(mut photo, src, seen)) => {
                         imp.done += 1;
                         // on screen, or kept off screen when the safe locked meanwhile
                         if let Some(o) = self.open.as_mut().or(imp.kept.as_mut()) {
@@ -1125,7 +1158,7 @@ impl PhotosUi {
                                 photo.album = a.clone();
                             }
                             o.index.photos.push(photo);
-                            added.push(src);
+                            added.push((src, seen));
                         }
                     }
                     Ok(ImportMsg::Failed(src, e)) => {
@@ -1149,12 +1182,12 @@ impl PhotosUi {
                 imp.unsaved = saved.is_err();
                 match saved {
                     Ok(()) if imp.remove_originals => {
-                        for src in &added {
+                        for (src, seen) in &added {
                             // the desktop's preview and name of it go too
                             // (before the file: they are found by its path)
                             crate::traces::remove_thumbnails(src);
                             crate::traces::forget_recent(src);
-                            if let Err(e) = remove_original(src) {
+                            if let Err(e) = remove_original(src, *seen) {
                                 imp.failed.push(format!("{}: kept the original ({e})", src.display()));
                             }
                         }
@@ -2034,9 +2067,14 @@ mod tests {
         std::fs::write(&real, b"x").unwrap();
         let link = base.join("link.jpg");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(remove_original(&link).is_err());
+        assert!(remove_original(&link, Seen::of(&link).unwrap()).is_err());
         assert!(real.exists() && link.exists());
-        remove_original(&real).unwrap();
+        // grown after it was read (a recording still being written): kept
+        let seen = Seen::of(&real).unwrap();
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&real).unwrap(), b"more").unwrap();
+        assert!(remove_original(&real, seen).is_err());
+        assert!(real.exists());
+        remove_original(&real, Seen::of(&real).unwrap()).unwrap();
         assert!(!real.exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
@@ -2252,7 +2290,7 @@ mod tests {
         let stale = unlock(&d, "photo-pass").unwrap();
         assert!(stale.1.photos.is_empty());
         ui.unlocking = Some(urx);
-        tx.send(ImportMsg::Done(photo, src.clone())).unwrap();
+        tx.send(ImportMsg::Done(photo, src.clone(), Seen::of(&src).unwrap())).unwrap();
         drop(tx);
         ui.poll_jobs(&ctx);
         assert!(ui.import.is_none() && ui.parked.is_some(), "the list waits for the unlock");
@@ -2288,7 +2326,7 @@ mod tests {
         });
         ui.lock();
         assert!(ui.open.is_none(), "the safe locks on screen at once");
-        tx.send(ImportMsg::Done(photo, src.clone())).unwrap();
+        tx.send(ImportMsg::Done(photo, src.clone(), Seen::of(&src).unwrap())).unwrap();
         drop(tx);
         ui.poll_jobs(&ctx);
         assert!(ui.import.is_none() && ui.open.is_none(), "done: the kept key is gone too");

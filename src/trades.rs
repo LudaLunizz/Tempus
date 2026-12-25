@@ -2016,7 +2016,9 @@ impl TradesUi {
                 if busy {
                     ui.spinner();
                 }
-                ui.label(RichText::new(err.unwrap_or_else(|| "Loading the chart…".into())).color(theme::MUTED));
+                // "since my first trade" is not fetched before there is one
+                let idle = if sorted.is_empty() && self.range.query().is_none() { "No trades yet" } else { "Loading the chart…" };
+                ui.label(RichText::new(err.unwrap_or_else(|| idle.into())).color(theme::MUTED));
             });
             ui.add_space(200.0);
             return;

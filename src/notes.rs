@@ -246,7 +246,8 @@ pub fn hide_all(hidden: bool) -> std::io::Result<usize> {
     std::fs::create_dir_all(store::notes_dir())?;
     // new content every time, so the time stamp surely moves
     let kind = if hidden { "hide" } else { "close" };
-    std::fs::write(hide_marker(), format!("{kind} {:?}", std::time::SystemTime::now()))?;
+    // whole or not at all: a note that looks between truncate and write read "" and hid
+    store::write_atomic(&hide_marker(), format!("{kind} {:?}", std::time::SystemTime::now()).as_bytes())?;
     let open = store::list_notes()
         .iter()
         .filter(|n| is_open(&lock_path(&n.id)))
