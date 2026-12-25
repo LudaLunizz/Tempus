@@ -84,6 +84,7 @@ pub fn raise_running(fullscreen: Option<bool>) -> Raised {
 /// socket file left behind by a crash is stale and can go).
 fn listen(ctx: egui::Context, remote: Arc<Remote>) {
     let path = socket_path();
+    // lint-allow(drop-call-result): a stale socket from a crash may be there or not; bind below reports a real failure
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
@@ -101,6 +102,7 @@ fn listen(ctx: egui::Context, remote: Arc<Remote>) {
     }
     std::thread::spawn(move || {
         for conn in listener.incoming() {
+            // lint-allow(swallowed-error): a client that failed to connect has nothing to answer; the next one is served
             let Ok(mut c) = conn else { continue };
             let _ = c.set_read_timeout(Some(Duration::from_secs(2)));
             let mut buf = [0u8; 32];
@@ -132,9 +134,11 @@ fn listen(ctx: egui::Context, remote: Arc<Remote>) {
             // a stop signal (`tempus quit`, TERM) counts from the moment it came in,
             // not only once the next frame handles the close
             if remote.closing.load(Ordering::SeqCst) || crate::quit::requested() {
+                // lint-allow(drop-call-result): the caller may have gone already; the command itself was handled
                 let _ = c.write_all(b"closing\n");
                 continue;
             }
+            // lint-allow(drop-call-result): the caller may have gone already; the command itself was handled
             let _ = c.write_all(b"ok\n");
         }
     });
@@ -755,7 +759,7 @@ impl Dashboard {
         let s = &self.data.settings;
         if s.background != Background::MilkyWay || !s.auto_freeze {
             self.gov.release_busy();
-            self.gov.want(false, || {});
+            self.gov.want(/* on = */ false, || {});
             return;
         }
         // the readings come from a thread of their own: no repaints just to take them, and
@@ -904,7 +908,7 @@ impl Dashboard {
                         .on_hover_text("Open every sticky note, hidden ones too")
                         .clicked()
                     {
-                        let n = notes::open_all(true);
+                        let n = notes::open_all(/* all = */ true);
                         self.say(if n == 1 { "Opened 1 note".to_owned() } else { format!("Opened {n} notes") });
                     }
                     if notes_on
@@ -913,7 +917,7 @@ impl Dashboard {
                         .on_hover_text("Hide every open sticky note (kept; “Show notes” brings them back)")
                         .clicked()
                     {
-                        match notes::hide_all(true) {
+                        match notes::hide_all(/* hidden = */ true) {
                             Ok(n) => self.say(if n == 1 { "Hid 1 note".to_owned() } else { format!("Hid {n} notes") }),
                             Err(e) => self.say(format!("Could not hide the notes: {e}")),
                         }
@@ -1333,7 +1337,7 @@ impl Dashboard {
             self.news
                 .fetch(ctx, ed, move || feeds::fetch_news(&code, 5));
         }
-        self.fetch_weather(ctx, false);
+        self.fetch_weather(ctx, /* force = */ false);
         if self.eds.due("eds", Duration::from_secs(60)) {
             self.eds
                 .fetch(ctx, "eds".into(), eds::fetch_calendars);
@@ -1557,7 +1561,7 @@ impl Dashboard {
                         .on_hover_text("Get the weather again")
                         .clicked()
                 {
-                    self.fetch_weather(&ui.ctx().clone(), true);
+                    self.fetch_weather(&ui.ctx().clone(), /* force = */ true);
                 }
                 if busy {
                     ui.spinner();
@@ -1658,7 +1662,7 @@ impl Dashboard {
                         theme::MUTED
                     }));
                     let (sky, words) = feeds::describe(d.code);
-                    crate::icons::weather(ui, sky, true, 22.0).on_hover_text(words);
+                    crate::icons::weather(ui, sky, /* is_day = */ true, 22.0).on_hover_text(words);
                     ui.label(format!("{} / {}", deg(d.max), deg(d.min)));
                     let rc = if d.rain.is_some_and(|r| r >= 50) {
                         theme::ACCENT
@@ -2036,7 +2040,7 @@ impl Dashboard {
                         .on_hover_text("Play the chime once")
                         .clicked()
                     {
-                        crate::trades::play_chime(true, &s.chime());
+                        crate::trades::play_chime(/* up = */ true, &s.chime());
                     }
                 });
                 ui.end_row();
@@ -2050,7 +2054,9 @@ impl Dashboard {
                     if s.sticky_notes {
                         reopen_notes = true;
                     } else {
-                        let _ = notes::hide_all(false);
+                        if let Err(e) = notes::hide_all(/* hidden = */ false) {
+                            eprintln!("tempus: cannot close the open notes: {e}");
+                        }
                     }
                     changed = true;
                 }
@@ -2157,7 +2163,7 @@ impl Dashboard {
         }
         // a note reads the setting from planner.json as it starts: saved first
         if reopen_notes && self.save_now() {
-            notes::open_all(false);
+            notes::open_all(/* all = */ false);
         }
     }
 

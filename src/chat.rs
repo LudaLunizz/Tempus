@@ -416,7 +416,7 @@ impl Chat {
         if let Some(run) = self.running.take() {
             let (backend, new_claude_session) = (run.backend, run.new_claude_session);
             drop(run); // stops the CLI and its process group
-            self.finish(backend, new_claude_session, false, "reply cut off: Tempus closed".into());
+            self.finish(backend, new_claude_session, /* ok = */ false, "reply cut off: Tempus closed".into());
         }
     }
 
@@ -888,7 +888,7 @@ impl Chat {
                     ui.vertical(|ui| {
                         let row = ui.text_style_height(&egui::TextStyle::Body);
                         let rows = ((h - 40.0) / (row + 2.0)).floor().max(1.0) as usize;
-                        self.input_ui(ui, settings, rows, input_w, egui::vec2(input_w, 28.0), true)
+                        self.input_ui(ui, settings, rows, input_w, egui::vec2(input_w, 28.0), /* full = */ true)
                     })
                     .inner
                 })
@@ -901,7 +901,7 @@ impl Chat {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 80.0;
-                self.input_ui(ui, settings, 3, w, egui::vec2(64.0, 56.0), false)
+                self.input_ui(ui, settings, 3, w, egui::vec2(64.0, 56.0), /* full = */ false)
             })
             .inner
         };
@@ -1297,8 +1297,7 @@ mod tests {
 
     #[test]
     fn dropping_a_reply_lets_the_cli_clean_up_first() {
-        let dir = std::env::temp_dir().join(format!("tempus-term-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = std::env::temp_dir().join(format!("tempus-term-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mark = dir.join("termed");
         let script = format!("trap 'touch {}; exit 0' TERM; while :; do sleep 0.05; done", mark.display());

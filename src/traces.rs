@@ -101,6 +101,7 @@ pub fn forget_recent(path: &Path) -> bool {
     let Some(file) = dirs::data_dir().map(|d| d.join("recently-used.xbel")) else { return false };
     // a linked list (dotfiles kept elsewhere): the file it points at is edited, not the
     // link replaced by a plain file
+    // lint-allow(swallowed-error): a missing file is written at its plain path
     let file = std::fs::canonicalize(&file).unwrap_or(file);
     // GTK apps write the list too, without a lock we could take: if it changed while we
     // edited it, start again from the new text, else their entry is lost
@@ -118,6 +119,7 @@ pub fn forget_recent(path: &Path) -> bool {
         if !found {
             return false;
         }
+        // lint-allow(swallowed-error): unreadable counts as changed, so nothing is written over it
         if std::fs::read_to_string(&file).ok().as_deref() == Some(text.as_str()) {
             return crate::secure::write_private(&file, out.as_bytes()).is_ok();
         }

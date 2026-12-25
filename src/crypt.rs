@@ -35,6 +35,7 @@ const AAD: &[u8] = b"planner-file-v1";
 /// The check file's text: v1 while old-format files may still be around, v2 once all
 /// data files are in the new format (old ones are refused from then on).
 const CHECK_TEXT: &[u8] = b"planner key check v1";
+// lint-allow(version-suffix-ident): both check texts are read: keys made by older builds still carry v1
 const CHECK_TEXT_V2: &[u8] = b"planner key check v2";
 
 static KEY: OnceLock<Zeroizing<[u8; 32]>> = OnceLock::new();
@@ -161,13 +162,13 @@ pub(crate) fn seal_named(key: &[u8; 32], label: &str, plain: &[u8]) -> io::Resul
 /// Open what [`seal_named`] wrote, or a file in the old unbound format (rewritten
 /// bound the next time it is saved).
 pub(crate) fn open_named(key: &[u8; 32], label: &str, bytes: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
-    open_any(key, label, bytes, true)
+    open_any(key, label, bytes, /* allow_v1 = */ true)
 }
 
 /// [`open_named`] for a safe whose files were all converted: the old unbound format is
 /// refused (an old file put back, or one sealed file standing in for another).
 pub(crate) fn open_bound(key: &[u8; 32], label: &str, bytes: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
-    open_any(key, label, bytes, false)
+    open_any(key, label, bytes, /* allow_v1 = */ false)
 }
 
 /// Whether `bytes` are in the old unbound format (`PLNENC1`).
@@ -193,7 +194,9 @@ fn data_dir_attr() -> String {
     let d = crate::store::data_dir();
     // made first: canonicalize fails on a missing folder, and the unresolved path (a
     // symlink in it) would not match the name later starts look under
+    // lint-allow(drop-call-result): a folder that cannot be made shows in canonicalize below, which keeps the plain path
     let _ = std::fs::create_dir_all(&d);
+    // lint-allow(swallowed-error): no folder yet: the plain path is the same name every start looks under
     std::fs::canonicalize(&d).unwrap_or(d).display().to_string()
 }
 
@@ -333,7 +336,7 @@ fn opens_data(key: &[u8; 32]) -> bool {
     let files = sealed_files();
     files.is_empty()
         || files.iter().any(|p| {
-            std::fs::read(p).is_ok_and(|b| open_any(key, &crate::store::label_of(p), &b, true).is_ok())
+            std::fs::read(p).is_ok_and(|b| open_any(key, &crate::store::label_of(p), &b, /* allow_v1 = */ true).is_ok())
         })
 }
 
@@ -354,7 +357,7 @@ fn verify(key: &[u8; 32]) -> Result<(), KeyError> {
                 Ok(p) if p.as_slice() == CHECK_TEXT => {
                     let files = sealed_files();
                     if !files.is_empty() && all_v2(&files) && opens_data(key) {
-                        write_check(key, true)?;
+                        write_check(key, /* v2 = */ true)?;
                     } else {
                         V2.store(false, Ordering::SeqCst);
                     }
@@ -389,6 +392,7 @@ fn all_v2(files: &[PathBuf]) -> bool {
 fn head(p: &Path) -> Option<[u8; 8]> {
     use std::io::Read as _;
     let mut h = [0u8; 8];
+    // lint-allow(swallowed-error): a file too short or unreadable is simply not one of ours
     std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut h)).ok().map(|_| h)
 }
 
@@ -398,6 +402,7 @@ fn sealed_files() -> Vec<PathBuf> {
     let dir = crate::store::data_dir();
     let mut out = Vec::new();
     for d in [dir.clone(), crate::store::notes_dir()] {
+        // lint-allow(swallowed-error): a missing folder has no files to convert
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let p = e.path();
@@ -443,7 +448,7 @@ fn init_lock() -> Result<std::fs::File, KeyError> {
 /// Dashboard: load the data key (or make one the first time). Call once per process
 /// before any data is read or written.
 pub fn init() -> Result<(), KeyError> {
-    init_with(true)
+    init_with(/* create = */ true)
 }
 
 /// Note processes: load the data key, never make it ([`KeyError::NotYet`] while there is
@@ -451,7 +456,7 @@ pub fn init() -> Result<(), KeyError> {
 /// that encrypts the plain files from before 0.9; a note process making it first would
 /// leave those to be refused as plain text.
 pub fn init_existing() -> Result<(), KeyError> {
-    init_with(false)
+    init_with(/* create = */ false)
 }
 
 fn init_with(create: bool) -> Result<(), KeyError> {
@@ -681,8 +686,10 @@ pub fn upgrade_files() -> usize {
         // back is to rename it to that name, and it must then open there
         let label = crate::store::label_of_original(&p);
         // not ours or damaged: it would not open anyway; left as it is
+        // lint-allow(swallowed-error): not ours or damaged: it would not open anyway and stays as it is
         let Ok(sealed) = open_with(key, &b).and_then(|plain| seal_v2(key, &label, &plain)) else { continue };
         // a note process may have saved a newer version meanwhile: never write over it
+        // lint-allow(swallowed-error): unreadable now counts as changed, so the file is kept and tried again
         if std::fs::read(&p).ok().as_deref() != Some(b.as_slice()) {
             all = false;
             continue;
@@ -695,7 +702,7 @@ pub fn upgrade_files() -> usize {
             }
         }
     }
-    if all && let Err(e) = write_check(key, true) {
+    if all && let Err(e) = write_check(key, /* v2 = */ true) {
         eprintln!("tempus: could not mark the data as converted ({e})");
     }
     drop(lock);

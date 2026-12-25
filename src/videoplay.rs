@@ -197,6 +197,7 @@ fn serve(listener: TcpListener, served: Arc<Served>, stop: Arc<AtomicBool>) {
                 busy.fetch_add(1, Ordering::SeqCst);
                 let (served, stop, busy) = (served.clone(), stop.clone(), busy.clone());
                 std::thread::spawn(move || {
+                    // lint-allow(drop-call-result): the player closed the connection; each request stands alone
                     let _ = handle(s, &served, &stop);
                     busy.fetch_sub(1, Ordering::SeqCst);
                 });
@@ -246,6 +247,7 @@ fn parse_range(h: &str, len: u64) -> Ask {
         return Ask::Whole;
     }
     let Some((a, b)) = spec.trim().split_once('-') else { return Ask::Whole };
+    // lint-allow(result-to-default): all digits, so only an overflow fails: past the end, answered as not satisfiable
     let num = |t: &str| (!t.is_empty() && t.bytes().all(|c| c.is_ascii_digit())).then(|| t.parse::<u64>().unwrap_or(u64::MAX));
     let (a, b) = (a.trim(), b.trim());
     if a.is_empty() {
